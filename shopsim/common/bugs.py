@@ -1,60 +1,81 @@
 """Business-rule helpers used by the runtime exception fault injection.
 
 The exception fault intentionally exercises these helpers, but malformed optional values
-must not turn a normal order request into an unhandled runtime exception.
+must not turn a normal request into an unhandled runtime exception.
 """
 from __future__ import annotations
 
 import json
 import math
 import random
+from collections.abc import Mapping, Sequence
 
 
-def _resolve_tax_rate(region: str) -> float:
+def _resolve_tax_rate(region: str | None) -> float:
     rates = {"US-CA": 0.0725, "US-NY": 0.04, "IN-MH": 0.18, "GB-LND": 0.20}
-    return rates.get(region, 0.0)
+    return rates.get(region, 0.0) if isinstance(region, str) else 0.0
 
 
-def _split_shipment(items: list, warehouses: list) -> int:
-    if not warehouses:
+def _split_shipment(items: Sequence | None, warehouses: Sequence | None) -> int:
+    if not items or not warehouses:
         return 0
     return len(items) // len(warehouses)
 
 
-def _parse_quantity(raw: str) -> int:
+def _parse_quantity(raw: object) -> int:
     try:
         return int(raw)
     except (TypeError, ValueError):
         return 0
 
 
-def _format_price(amount: float, currency: str) -> str:
-    return f"{currency}{amount:.2f}"
+def _format_price(amount: object, currency: object) -> str:
+    try:
+        value = float(amount)
+    except (TypeError, ValueError):
+        value = 0.0
+    prefix = currency if isinstance(currency, str) else ""
+    return f"{prefix}{value:.2f}"
 
 
-def _apply_coupon(order: dict) -> str:
+def _apply_coupon(order: Mapping | None) -> str:
+    if not isinstance(order, Mapping):
+        return ""
     coupon = order.get("coupon")
     if coupon is None:
         return ""
-    if isinstance(coupon, dict):
+    if isinstance(coupon, Mapping):
         code = coupon.get("code")
     else:
         code = getattr(coupon, "code", coupon)
     return str(code).upper() if code is not None else ""
 
 
-def _pick_variant(variants: list, index: int) -> dict:
-    if not variants or index < 0 or index >= len(variants):
+def _pick_variant(variants: Sequence | None, index: object) -> dict:
+    if not isinstance(variants, Sequence) or isinstance(variants, (str, bytes)):
         return {}
-    return variants[index]
+    try:
+        position = int(index)
+    except (TypeError, ValueError):
+        return {}
+    if position < 0 or position >= len(variants):
+        return {}
+    value = variants[position]
+    return value if isinstance(value, dict) else {}
 
 
-def _risk_model_score(features: dict) -> float:
-    velocity = max(float(features.get("velocity", 0)), 1.0)
-    return math.log(velocity) * float(features.get("weight", 0))
+def _risk_model_score(features: Mapping | None) -> float:
+    if not isinstance(features, Mapping):
+        return 0.0
+    try:
+        velocity = max(float(features.get("velocity", 0)), 1.0)
+        weight = float(features.get("weight", 0))
+    except (TypeError, ValueError):
+        return 0.0
+    return math.log(velocity) * weight
 
 
-def _decode_partner_payload(payload: str) -> dict:
+def _decode_partner_payload(payload: object) -> dict:
     try:
         value = json.loads(payload)
     except (TypeError, ValueError):
@@ -62,9 +83,9 @@ def _decode_partner_payload(payload: str) -> dict:
     return value if isinstance(value, dict) else {}
 
 
-def _fx_rate(pair: str) -> float:
+def _fx_rate(pair: object) -> float:
     table = {"USD/EUR": 0.92, "USD/INR": 83.1, "USD/GBP": 0.79}
-    return table.get(pair, 1.0)
+    return table.get(pair, 1.0) if isinstance(pair, str) else 1.0
 
 
 _BUGS = {
